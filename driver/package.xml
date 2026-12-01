@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>realsense_driver</name>
+  <version>0.0.1</version>
+  <description>Custom Intel RealSense D435i ROS 2 driver</description>
+
+  <maintainer email="welcomecap123@gmail.com">RedMasTerPiE</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <!-- ROS 2 dependencies -->
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <depend>cv_bridge</depend>
+
+  <!-- External dependencies -->
+  <depend>librealsense2</depend>
+  <depend>libopencv-dev</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
