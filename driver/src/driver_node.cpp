@@ -1,4 +1,4 @@
-#include <vector>
+#include <vector>  
 #include <string>
 #include <iostream>
 #include <memory>
@@ -11,12 +11,14 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <cv_bridge/cv_bridge.hpp>
 #include <librealsense2/rs.hpp>
 #include <opencv2/opencv.hpp>
 
+
 class RealsenseDriver : public rclcpp::Node 
-{   
+{
 public:
     RealsenseDriver() : Node("realsense_driver")
     {   
@@ -24,21 +26,25 @@ public:
 
         if(camera_init_)
         {   
+            
+            
             timer_ = create_wall_timer(std::chrono::milliseconds(100), [this]()
             {   
+                
+                
                 /*
                 =================================
-                TESTING
+                FOR TESTING ONLY!
                 =================================
                 */
 
-                cv::namedWindow("COLOR", cv::WINDOW_AUTOSIZE);
-                cv::namedWindow("INFRA", cv::WINDOW_AUTOSIZE);
-                cv::namedWindow("DEPTH", cv::WINDOW_AUTOSIZE);
+                // cv::namedWindow("COLOR", cv::WINDOW_AUTOSIZE);
+                // cv::namedWindow("INFRA", cv::WINDOW_AUTOSIZE);
+                // cv::namedWindow("DEPTH", cv::WINDOW_AUTOSIZE);
 
-                cv::waitKey(1);
+                // cv::waitKey(1);
 
-                cameraTest();
+                // cameraTest();
             });
         }
     }
@@ -55,16 +61,20 @@ public:
     {   
         auto qos = rclcpp::SensorDataQoS();
 
-        infra_cam_1 = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/leftImage", qos);
-        infra_cam_2 = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/rightImage", qos);
+        color_cam = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/color/image", qos);
+        infra_cam_index0 = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/index0/image", qos);
+        // infra_cam_2 = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/index1/image", qos);
         depth_img = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/depth/image", qos);
+        imu_pub_ = this->create_publisher<sensor_msgs::msg::Imu>("/camera/imu", qos);
 
         try
         {
             config_.enable_stream(RS2_STREAM_COLOR, 1280, 720, RS2_FORMAT_BGR8, 30);
             config_.enable_stream(RS2_STREAM_INFRARED, 1, 1280, 720, RS2_FORMAT_Y8, 30);
+            // config_.enable_stream(RS2_STREAM_INFRARED, 2, 1280, 720, RS2_FORMAT_Y8, 30);
             config_.enable_stream(RS2_STREAM_DEPTH, 1280, 720, RS2_FORMAT_Z16, 30);
             config_.enable_stream(RS2_STREAM_GYRO, RS2_FORMAT_MOTION_XYZ32F);
+            config_.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F);
 
             pipe_.start(config_);
             camera_init_ = true;
@@ -83,13 +93,12 @@ public:
 
     void cameraTest()
     {   
-
         /*
         =================================
-        TESTING
+        FOR TESTING ONLY!
         =================================
         */
-       
+        
         rs2::frameset data = pipe_.wait_for_frames();
 
         rs2::video_frame color_ = data.get_color_frame();
@@ -105,20 +114,61 @@ public:
         cv::imshow("DEPTH", depth_image);
     }
 
+    void realsensePub()
+    {   
+        // retrieve motion frames from rs2::frameset
+        rs2::frameset data = pipe_.wait_for_frames();
+
+        rs2::video_frame color_ = data.get_color_frame();
+        rs2::video_frame infra_ = data.get_infrared_frame(1);
+        rs2::depth_frame depth_ = data.get_depth_frame();
+
+        cv::Mat color_image(color_.get_height(), color_.get_width(), CV_8UC3, (void*) color_.get_data());
+        cv::Mat infra_image(infra_.get_height(), infra_.get_width(), CV_8UC1, (void*) infra_.get_data());
+        cv::Mat depth_image(depth_.get_height(), depth_.get_width(), CV_16UC1, (void*) depth_.get_data());
+
+        // retrieves first matching frame, returns empty frame if none exists
+        rs2::frame gyro_ = data.first_or_default(RS2_STREAM_GYRO);
+        rs2::frame accel_ = data.first_or_default(RS2_STREAM_ACCEL);
+
+        // casts gyro and accel to into motion frame
+        rs2::motion_frame gyro_frame = gyro_.as<rs2::motion_frame>();
+        rs2::motion_frame accel_frame = accel_.as<rs2::motion_frame>();
+
+        // checks if both frames are available/valid
+        if(!gyro_frame || !accel_frame)
+        {
+            return;
+        }
+
+        // extracts gyro and accel data
+        rs2_vector gyro_data = gyro_frame.get_motion_data();
+        rs2_vector accel_data = accel_frame.get_motion_data();
+        
+        
+    }
+
+    void realsenseSub()
+    {   
+
+    }
+
 private:
-    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_1;
-    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_2;
+    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr color_cam;
+    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_index0;
+    // rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_2;
     rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr depth_img;
+    rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
     rclcpp::TimerBase::SharedPtr timer_;
     
     std::shared_ptr<rs2::depth_sensor> depth_sensor_;
 
     double infra_pwr;
-    int emiiter_state = 0;
 
     rs2::pipeline pipe_;
     rs2::config config_;
 
+    bool emitter_state = false;
     bool camera_init_ = false;
 };
 
