@@ -26,9 +26,19 @@ public:
     {   
         realsenseInit();
 
-        if(camera_init_)
+        if(camera_init)
         {   
-            
+            infra_pwr_sub_ = create_subscription<std_msgs::msg::Float32MultiArray>("/camera/infra/pwrInput", 10, 
+                [this](std_msgs::msg::Float32MultiArray::SharedPtr brr_brr_patapim)
+                {   
+                    realsenseSub(brr_brr_patapim, std::nullopt);
+                });
+
+            emitter_state_sub_ = create_subscription<std_msgs::msg::Bool>("/camera/infra/pwrInput", 10, 
+                [this](std_msgs::msg::Bool::SharedPtr t_sahur)
+                {   
+                    realsenseSub(std::nullopt, t_sahur);
+                });
             
             timer_ = create_wall_timer(std::chrono::milliseconds(100), [this]()
             {   
@@ -53,7 +63,7 @@ public:
 
     ~RealsenseDriver() 
     {   
-        if(camera_init_)
+        if(camera_init)
         {
             pipe_.stop();
         }
@@ -82,7 +92,7 @@ public:
             config_.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F);
 
             pipe_.start(config_);
-            camera_init_ = true;
+            camera_init = true;
 
             RCLCPP_INFO(this->get_logger(), "Camera initialization successful");
         }
@@ -169,7 +179,7 @@ public:
         imu_pub_->publish(imu_msg);
     }
 
-    void realsenseSub()
+    void realsenseSub(std::optional<std_msgs::msg::Float32MultiArray::SharedPtr> infra_pwr, std::optional<std_msgs::msg::Bool::SharedPtr> emitter_state)
     {   
         
     }
@@ -180,11 +190,11 @@ private:
     // rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_2;
     rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr depth_img;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
+    
     rclcpp::TimerBase::SharedPtr timer_;
 
-    rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr infra_pwr_input;
-    rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr emitter_state_input;
-
+    rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr infra_pwr_sub_;
+    rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr emitter_state_sub_;
     
     std::shared_ptr<rs2::depth_sensor> depth_sensor_;
 
@@ -194,7 +204,7 @@ private:
     rs2::config config_;
 
     bool emitter_state = false;
-    bool camera_init_ = false;
+    bool camera_init = false;
 };
 
 int main(int argc, char** argv)
