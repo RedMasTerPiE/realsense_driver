@@ -12,6 +12,8 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
+#include <std_msgs/msg/float32_multi_array.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <cv_bridge/cv_bridge.hpp>
 #include <librealsense2/rs.hpp>
 #include <opencv2/opencv.hpp>
@@ -30,7 +32,7 @@ public:
             
             timer_ = create_wall_timer(std::chrono::milliseconds(100), [this]()
             {   
-                
+                realsensePub();
                 
                 /*
                 =================================
@@ -66,6 +68,9 @@ public:
         // infra_cam_2 = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/index1/image", qos);
         depth_img = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/depth/image", qos);
         imu_pub_ = this->create_publisher<sensor_msgs::msg::Imu>("/camera/imu", qos);
+
+        infra_pwr = declare_parameter<float>("infra_pwr", 150.0f);
+        emitter_state = declare_parameter<bool>("emitter_state", false);
 
         try
         {
@@ -145,12 +150,28 @@ public:
         rs2_vector gyro_data = gyro_frame.get_motion_data();
         rs2_vector accel_data = accel_frame.get_motion_data();
         
+        /*
+        =================================
+        PARSE AND PUBLISH
+        =================================
+        */
         
+        sensor_msgs::msg::Imu imu_msg;
+
+        imu_msg.angular_velocity.x = gyro_data.x;
+        imu_msg.angular_velocity.y = gyro_data.y;
+        imu_msg.angular_velocity.z = gyro_data.z;
+
+        imu_msg.linear_acceleration.x = accel_data.x;
+        imu_msg.linear_acceleration.y = accel_data.y;
+        imu_msg.linear_acceleration.z = accel_data.z;
+
+        imu_pub_->publish(imu_msg);
     }
 
     void realsenseSub()
     {   
-
+        
     }
 
 private:
@@ -160,10 +181,14 @@ private:
     rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr depth_img;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
     rclcpp::TimerBase::SharedPtr timer_;
+
+    rclcpp::Subscription<std_msgs::msg::Float32MultiArray>::SharedPtr infra_pwr_input;
+    rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr emitter_state_input;
+
     
     std::shared_ptr<rs2::depth_sensor> depth_sensor_;
 
-    double infra_pwr;
+    float infra_pwr;
 
     rs2::pipeline pipe_;
     rs2::config config_;
