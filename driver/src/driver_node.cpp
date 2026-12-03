@@ -34,13 +34,13 @@ public:
                     realsenseSub(brr_brr_patapim, std::nullopt);
                 });
 
-            emitter_state_sub_ = create_subscription<std_msgs::msg::Bool>("/camera/infra/pwrInput", 10, 
+            emitter_state_sub_ = create_subscription<std_msgs::msg::Bool>("/camera/infra/pwrState", 10, 
                 [this](std_msgs::msg::Bool::SharedPtr t_sahur)
                 {   
                     realsenseSub(std::nullopt, t_sahur);
                 });
             
-            timer_ = create_wall_timer(std::chrono::milliseconds(100), [this]()
+            timer_ = create_wall_timer(std::chrono::milliseconds(33), [this]()
             {   
                 realsensePub();
                 
@@ -66,6 +66,7 @@ public:
         if(camera_init)
         {
             pipe_.stop();
+            RCLCPP_INFO(this->get_logger(), "Camera has stopped streaming");
         }
     }
 
@@ -114,6 +115,7 @@ public:
         =================================
         */
         
+        // retrieve motion frames from rs2::frameset
         rs2::frameset data = pipe_.wait_for_frames();
 
         rs2::video_frame color_ = data.get_color_frame();
@@ -179,9 +181,17 @@ public:
         imu_pub_->publish(imu_msg);
     }
 
-    void realsenseSub(std::optional<std_msgs::msg::Float32MultiArray::SharedPtr> infra_pwr, std::optional<std_msgs::msg::Bool::SharedPtr> emitter_state)
+    void realsenseSub(std::optional<std_msgs::msg::Float32MultiArray::SharedPtr> infra_pwr_ext, std::optional<std_msgs::msg::Bool::SharedPtr> emitter_state_ext)
     {   
-        
+        if(infra_pwr_ext && *infra_pwr_ext)
+        {   
+            infra_pwr = (*infra_pwr_ext)->data[0];
+        }
+
+        if(emitter_state_ext && *emitter_state_ext)
+        {   
+            emitter_state = (*emitter_state_ext)->data;
+        }
     }
 
 private:
