@@ -14,10 +14,11 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/float32_multi_array.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <geometry_msgs/msg/point.hpp>
+
 #include <cv_bridge/cv_bridge.hpp>
 #include <librealsense2/rs.hpp>
 #include <opencv2/opencv.hpp>
-
 
 class RealsenseDriver : public rclcpp::Node 
 {
@@ -169,6 +170,12 @@ public:
         */
         
         sensor_msgs::msg::Imu imu_msg;
+        geometry_msgs::msg::Point dist_msg;
+
+        auto depth_width = depth_.get_width();
+        auto depth_height = depth_.get_height();
+
+        float dist_to_center = depth_.get_distance(depth_width / 2, depth_height / 2);
 
         imu_msg.angular_velocity.x = gyro_data.x;
         imu_msg.angular_velocity.y = gyro_data.y;
@@ -178,7 +185,12 @@ public:
         imu_msg.linear_acceleration.y = accel_data.y;
         imu_msg.linear_acceleration.z = accel_data.z;
 
+        dist_msg.x = 0.0;
+        dist_msg.y = 0.0;
+        dist_msg.z = dist_to_center;
+
         imu_pub_->publish(imu_msg);
+        dist_pub_->publish(dist_msg);
     }
 
     void realsenseSub(std::optional<std_msgs::msg::Float32MultiArray::SharedPtr> infra_pwr_ext, std::optional<std_msgs::msg::Bool::SharedPtr> emitter_state_ext)
@@ -200,6 +212,7 @@ private:
     // rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_2;
     rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr depth_img;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
+    rclcpp::Publisher<geometry_msgs::msg::Point>::SharedPtr dist_pub_;
     
     rclcpp::TimerBase::SharedPtr timer_;
 
