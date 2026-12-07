@@ -14,7 +14,6 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/float32_multi_array.hpp>
 #include <std_msgs/msg/bool.hpp>
-#include <geometry_msgs/msg/point.hpp>
 
 #include <cv_bridge/cv_bridge.hpp>
 #include <librealsense2/rs.hpp>
@@ -75,11 +74,12 @@ public:
     {   
         auto qos = rclcpp::SensorDataQoS();
 
-        color_cam = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/color/image", qos);
-        infra_cam_index0 = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/index0/image", qos);
-        // infra_cam_2 = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/index1/image", qos);
-        depth_img = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/depth/image", qos);
+        color_img_pub_ = this->create_publisher<sensor_msgs::msg::Image>("/camera/color/image", qos);
+        infra_img_index0_pub_ = this->create_publisher<sensor_msgs::msg::Image>("/camera/infra/index0/image", qos);
+        // infra_cam_index1_pub_ = this->create_publisher<sensor_msgs::msg::CompressedImage>("/camera/infra/index1/image", qos);
+        depth_img_pub_ = this->create_publisher<sensor_msgs::msg::Image>("/camera/depth/image", qos);
         imu_pub_ = this->create_publisher<sensor_msgs::msg::Imu>("/camera/imu", qos);
+        dist_pub_ = this->create_publisher<std_msgs::msg::Float32MultiArray>("/camera/depth/distance", qos);
 
         infra_pwr = declare_parameter<float>("infra_pwr", 150.0f);
         emitter_state = declare_parameter<bool>("emitter_state", false);
@@ -93,7 +93,11 @@ public:
             config_.enable_stream(RS2_STREAM_GYRO, RS2_FORMAT_MOTION_XYZ32F);
             config_.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F);
 
-            pipe_.start(config_);
+            pipe_.start(config_, [this](const rs2::frame& frame)
+            {   
+                frameCallback(frame);
+            });
+
             camera_init = true;
 
             RCLCPP_INFO(this->get_logger(), "Camera initialization successful");
@@ -136,11 +140,16 @@ public:
     {   
         // retrieve motion frames from rs2::frameset
         rs2::frameset data = pipe_.wait_for_frames();
-
+        
         rs2::video_frame color_ = data.get_color_frame();
         rs2::video_frame infra_ = data.get_infrared_frame(1);
         rs2::depth_frame depth_ = data.get_depth_frame();
 
+        if(!color_ || !infra_ || !depth_)
+        {
+           return;
+        }
+        
         cv::Mat color_image(color_.get_height(), color_.get_width(), CV_8UC3, (void*) color_.get_data());
         cv::Mat infra_image(infra_.get_height(), infra_.get_width(), CV_8UC1, (void*) infra_.get_data());
         cv::Mat depth_image(depth_.get_height(), depth_.get_width(), CV_16UC1, (void*) depth_.get_data());
@@ -152,16 +161,6 @@ public:
         // casts gyro and accel to into motion frame
         rs2::motion_frame gyro_frame = gyro_.as<rs2::motion_frame>();
         rs2::motion_frame accel_frame = accel_.as<rs2::motion_frame>();
-
-        // checks if both frames are available/valid
-        if(!gyro_frame || !accel_frame)
-        {
-            return;
-        }
-
-        // extracts gyro and accel data
-        rs2_vector gyro_data = gyro_frame.get_motion_data();
-        rs2_vector accel_data = accel_frame.get_motion_data();
         
         /*
         =================================
@@ -169,28 +168,57 @@ public:
         =================================
         */
         
-        sensor_msgs::msg::Imu imu_msg;
-        geometry_msgs::msg::Point dist_msg;
+        /*======== IMU DATA ========*/
+        // checks if both frames are available/valid
+        if(gyro_frame && accel_frame)
+        {
+            // extracts gyro and accel data
+            rs2_vector gyro_data = gyro_frame.get_motion_data();
+            rs2_vector accel_data = accel_frame.get_motion_data();
 
-        auto depth_width = depth_.get_width();
-        auto depth_height = depth_.get_height();
+            sensor_msgs::msg::Imu imu_msg;
 
-        float dist_to_center = depth_.get_distance(depth_width / 2, depth_height / 2);
+            imu_msg.header.stamp = getRosTimestamp(gyro_frame); // I'm gonna use only the gyroscope's timestamp temporarily, will extract both later on
+            imu_msg.header.frame_id = "camera_imu_frame";
 
-        imu_msg.angular_velocity.x = gyro_data.x;
-        imu_msg.angular_velocity.y = gyro_data.y;
-        imu_msg.angular_velocity.z = gyro_data.z;
+            imu_msg.orientation_covariance[0] = -1.0;
 
-        imu_msg.linear_acceleration.x = accel_data.x;
-        imu_msg.linear_acceleration.y = accel_data.y;
-        imu_msg.linear_acceleration.z = accel_data.z;
+            imu_msg.angular_velocity.x = gyro_data.x;
+            imu_msg.angular_velocity.y = gyro_data.y;
+            imu_msg.angular_velocity.z = gyro_data.z;
 
-        dist_msg.x = 0.0;
-        dist_msg.y = 0.0;
-        dist_msg.z = dist_to_center;
+            imu_msg.linear_acceleration.x = accel_data.x;
+            imu_msg.linear_acceleration.y = accel_data.y;
+            imu_msg.linear_acceleration.z = accel_data.z;
 
-        imu_pub_->publish(imu_msg);
-        dist_pub_->publish(dist_msg);
+            imu_pub_->publish(imu_msg);
+        }
+
+        /*======== COLOR IMAGE ========*/
+        auto color_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "bgr8", color_image).toImageMsg();
+
+        color_msg->header.stamp = getRosTimestamp(color_);
+        color_msg->header.frame_id = "camera_color_frame";
+
+        color_img_pub_->publish(*color_msg);
+
+
+        /*======== INFRA IMAGE ========*/
+        auto infra_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "mono8", infra_image).toImageMsg();
+
+        infra_msg->header.stamp = getRosTimestamp(infra_);
+        infra_msg->header.frame_id = "camera_infra_frame";
+
+        infra_img_index0_pub_->publish(*infra_msg);
+
+
+        /*======== DEPTH IMAGE ========*/
+        auto depth_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "16UC1", depth_image).toImageMsg();
+
+        depth_msg->header.stamp = getRosTimestamp(depth_);
+        depth_msg->header.frame_id = "camera_depth_frame";
+
+        depth_img_pub_->publish(*depth_msg);
     }
 
     void realsenseSub(std::optional<std_msgs::msg::Float32MultiArray::SharedPtr> infra_pwr_ext, std::optional<std_msgs::msg::Bool::SharedPtr> emitter_state_ext)
@@ -207,12 +235,18 @@ public:
     }
 
 private:
-    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr color_cam;
-    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_index0;
-    // rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_2;
-    rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr depth_img;
+    /*
+    =================================
+    VARIABLE DECLARATION
+    =================================
+    */
+
+    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr color_img_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr infra_img_index0_pub_;
+    // rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr infra_cam_index1_pub_;
+    rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr depth_img_pub_;
     rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_pub_;
-    rclcpp::Publisher<geometry_msgs::msg::Point>::SharedPtr dist_pub_;
+    rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr dist_pub_;
     
     rclcpp::TimerBase::SharedPtr timer_;
 
@@ -228,6 +262,197 @@ private:
 
     bool emitter_state = false;
     bool camera_init = false;
+
+    /*
+    =================================
+    PRIVATE FUNCTIONS
+    =================================
+    */
+
+    // helper function to convert realsense timestamp (ms) into ros timestamp
+    builtin_interfaces::msg::Time getRosTimestamp(const rs2::frame& frame)
+    {
+        auto domain = frame.get_frame_timestamp_domain();
+
+        if(domain == RS2_TIMESTAMP_DOMAIN_SYSTEM_TIME || domain == RS2_TIMESTAMP_DOMAIN_GLOBAL_TIME)
+        {
+            double timestamp_ms = frame.get_timestamp();
+
+            int64_t timestamp_ns = static_cast<int64_t>(timestamp_ms * 1e6);
+
+            return rclcpp::Time(timestamp_ns, RCL_SYSTEM_TIME);
+        }
+
+        RCLCPP_WARN(this->get_logger(), "RealSense frame uses hardware clock; using reception time.");
+
+        return this->now();
+    }
+
+    void frameCallback(const rs2::frame& frame)
+    {   
+        if(auto frames = frame.as<rs2::frameset>())
+        {   
+            for(const rs2::frame& f : frames)
+            {   
+                frameDispatch(f);
+            }
+        }
+        else
+        {   
+            frameDispatch(frame);
+        }
+    }
+
+    void frameDispatch(const rs2::frame& frame)
+    {
+        auto stream = frame.get_profile().stream_type();
+
+        switch(stream)
+        {
+            case RS2_STREAM_COLOR:
+                enqueueFrameHelper.enqueueColorFrame(frame.as<rs2::video_frame>());
+                break;
+
+            case RS2_STREAM_INFRARED:
+                enqueueFrameHelper.enqueueInfraFrame(frame.as<rs2::video_frame>());
+                break;
+
+            case RS2_STREAM_DEPTH:
+                enqueueFrameHelper.enqueueDepthFrame(frame.as<rs2::depth_frame>());
+                break;
+
+            case RS2_STREAM_ACCEL:
+            case RS2_STREAM_GYRO:
+                enqueueFrameHelper.enqueueMotionFrame(frame.as<rs2::motion_frame>());
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    /*
+    =================================
+    STRUCT METHODS
+    =================================
+    */
+
+    struct EnqueueFrameHelper
+    {   
+        /*
+        =================================
+        VARIABLE DECLARATION
+        =================================
+        */
+
+        std::queue<rs2::video_frame> color_queue;
+        std::queue<rs2::video_frame> infra_queue;
+        std::queue<rs2::depth_frame> depth_queue;
+        std::queue<rs2::motion_frame> motion_queue;
+
+        std::mutex color_mutex;
+        std::mutex infra_mutex;
+        std::mutex depth_mutex;
+        std::mutex motion_mutex;
+        
+        /*
+        =================================
+        PRODUCER METHODS
+        =================================
+        */
+        
+        void enqueueColorFrame(const rs2::video_frame& frame)
+        {
+            std::lock_guard<std::mutex> lock(color_mutex);
+            color_queue.push(frame);
+        }
+
+        void enqueueInfraFrame(const rs2::video_frame& frame)
+        {   
+            std::lock_guard<std::mutex> lock(infra_mutex);
+            infra_queue.push(frame);
+        }
+
+        void enqueueDepthFrame(const rs2::depth_frame& frame)
+        {   
+            std::lock_guard<std::mutex> lock(depth_mutex);
+            depth_queue.push(frame);
+        }
+
+        void enqueueMotionFrame(const rs2::motion_frame& frame)
+        {
+            std::lock_guard<std::mutex> lock(motion_mutex);
+            motion_queue.push(frame);
+        }
+
+        /*
+        =================================
+        CONSUMER METHODS
+        =================================
+        */
+
+        rs2::video_frame getColorFrame()
+        {
+            std::lock_guard<std::mutex> lock(color_mutex);
+
+            if(color_queue.empty())
+            {   
+                return rs2::video_frame(rs2::frame());
+            }
+
+            rs2::video_frame frame = color_queue.front();
+            color_queue.pop();
+
+            return frame;
+        }
+
+        rs2::video_frame getInfraFrame()
+        {   
+            std::lock_guard<std::mutex> lock(infra_mutex);
+
+            if(infra_queue.empty())
+            {   
+                return rs2::video_frame(rs2::frame());
+            }
+
+            rs2::video_frame frame = infra_queue.front();
+            infra_queue.pop();
+
+            return frame;
+        }
+
+        rs2::depth_frame getDepthFrame()
+        {   
+            std::lock_guard<std::mutex> lock(depth_mutex);
+
+            if(depth_queue.empty())
+            {   
+                return rs2::depth_frame(rs2::frame());
+            }
+
+            rs2::depth_frame frame = depth_queue.front();
+            depth_queue.pop();
+
+            return frame;
+        }
+
+        rs2::motion_frame getMotionFrame()
+        {   
+            std::lock_guard<std::mutex> lock(motion_mutex);
+
+            if(motion_queue.empty())
+            {   
+                return rs2::motion_frame(rs2::frame());
+            }
+
+            rs2::motion_frame frame = motion_queue.front();
+            motion_queue.pop();
+
+            return frame;
+        }
+    };
+
+    EnqueueFrameHelper enqueueFrameHelper;
 };
 
 int main(int argc, char** argv)
