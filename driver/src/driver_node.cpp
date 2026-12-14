@@ -4,6 +4,7 @@
 #include <memory>
 #include <thread>
 #include <mutex>
+// #include <condition_variable>
 #include <atomic>
 #include <chrono>
 #include <algorithm>
@@ -25,6 +26,7 @@ public:
     RealsenseDriver() : Node("realsense_driver")
     {   
         realsenseInit();
+        realsensePub();
 
         if(camera_init)
         {   
@@ -40,24 +42,24 @@ public:
                     realsenseSub(std::nullopt, t_sahur);
                 });
             
-            timer_ = create_wall_timer(std::chrono::milliseconds(33), [this]()
-            {   
-                realsensePub();
+            // timer_ = create_wall_timer(std::chrono::milliseconds(33), [this]()
+            // {   
+            //     realsensePub();
                 
-                /*
-                =================================
-                FOR TESTING ONLY!
-                =================================
-                */
+            //     /*
+            //     =================================
+            //     FOR TESTING ONLY!
+            //     =================================
+            //     */
 
-                // cv::namedWindow("COLOR", cv::WINDOW_AUTOSIZE);
-                // cv::namedWindow("INFRA", cv::WINDOW_AUTOSIZE);
-                // cv::namedWindow("DEPTH", cv::WINDOW_AUTOSIZE);
+            //     // cv::namedWindow("COLOR", cv::WINDOW_AUTOSIZE);
+            //     // cv::namedWindow("INFRA", cv::WINDOW_AUTOSIZE);
+            //     // cv::namedWindow("DEPTH", cv::WINDOW_AUTOSIZE);
 
-                // cv::waitKey(1);
+            //     // cv::waitKey(1);
 
-                // cameraTest();
-            });
+            //     // cameraTest();
+            // });
         }
     }
 
@@ -136,90 +138,280 @@ public:
         cv::imshow("DEPTH", depth_image);
     }
 
+    // void realsensePub()
+    // {   
+    //     // retrieve motion frames from rs2::frameset
+    //     rs2::frameset data = pipe_.wait_for_frames();
+        
+    //     rs2::video_frame color_ = data.get_color_frame();
+    //     rs2::video_frame infra_ = data.get_infrared_frame(1);
+    //     rs2::depth_frame depth_ = data.get_depth_frame();
+
+    //     if(!color_ || !infra_ || !depth_)
+    //     {
+    //        return;
+    //     }
+        
+    //     cv::Mat color_image(color_.get_height(), color_.get_width(), CV_8UC3, (void*) color_.get_data());
+    //     cv::Mat infra_image(infra_.get_height(), infra_.get_width(), CV_8UC1, (void*) infra_.get_data());
+    //     cv::Mat depth_image(depth_.get_height(), depth_.get_width(), CV_16UC1, (void*) depth_.get_data());
+
+    //     // retrieves first matching frame, returns empty frame if none exists
+    //     rs2::frame gyro_ = data.first_or_default(RS2_STREAM_GYRO);
+    //     rs2::frame accel_ = data.first_or_default(RS2_STREAM_ACCEL);
+
+    //     // casts gyro and accel to into motion frame
+    //     rs2::motion_frame gyro_frame = gyro_.as<rs2::motion_frame>();
+    //     rs2::motion_frame accel_frame = accel_.as<rs2::motion_frame>();
+        
+    //     /*
+    //     =================================
+    //     PARSE AND PUBLISH
+    //     =================================
+    //     */
+        
+    //     /*======== IMU DATA ========*/
+    //     // checks if both frames are available/valid
+    //     if(gyro_frame && accel_frame)
+    //     {
+    //         // extracts gyro and accel data
+    //         rs2_vector gyro_data = gyro_frame.get_motion_data();
+    //         rs2_vector accel_data = accel_frame.get_motion_data();
+
+    //         sensor_msgs::msg::Imu imu_msg;
+
+    //         imu_msg.header.stamp = getRosTimestamp(gyro_frame); // I'm gonna use only the gyroscope's timestamp temporarily, will extract both later on
+    //         imu_msg.header.frame_id = "camera_imu_frame";
+
+    //         imu_msg.orientation_covariance[0] = -1.0;
+
+    //         imu_msg.angular_velocity.x = gyro_data.x;
+    //         imu_msg.angular_velocity.y = gyro_data.y;
+    //         imu_msg.angular_velocity.z = gyro_data.z;
+
+    //         imu_msg.linear_acceleration.x = accel_data.x;
+    //         imu_msg.linear_acceleration.y = accel_data.y;
+    //         imu_msg.linear_acceleration.z = accel_data.z;
+
+    //         imu_pub_->publish(imu_msg);
+    //     }
+
+    //     /*======== COLOR IMAGE ========*/
+    //     auto color_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "bgr8", color_image).toImageMsg();
+
+    //     color_msg->header.stamp = getRosTimestamp(color_);
+    //     color_msg->header.frame_id = "camera_color_frame";
+
+    //     color_img_pub_->publish(*color_msg);
+
+
+    //     /*======== INFRA IMAGE ========*/
+    //     auto infra_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "mono8", infra_image).toImageMsg();
+
+    //     infra_msg->header.stamp = getRosTimestamp(infra_);
+    //     infra_msg->header.frame_id = "camera_infra_frame";
+
+    //     infra_img_index0_pub_->publish(*infra_msg);
+
+
+    //     /*======== DEPTH IMAGE ========*/
+    //     auto depth_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "16UC1", depth_image).toImageMsg();
+
+    //     depth_msg->header.stamp = getRosTimestamp(depth_);
+    //     depth_msg->header.frame_id = "camera_depth_frame";
+
+    //     depth_img_pub_->publish(*depth_msg);
+    // }
+
     void realsensePub()
     {   
-        // retrieve motion frames from rs2::frameset
-        rs2::frameset data = pipe_.wait_for_frames();
-        
-        rs2::video_frame color_ = data.get_color_frame();
-        rs2::video_frame infra_ = data.get_infrared_frame(1);
-        rs2::depth_frame depth_ = data.get_depth_frame();
+        color_thread = std::thread([this]() 
+        {   
+            while(rclcpp::ok())
+            {
+                auto frame = enqueueFrameHelper.getColorFrame();
 
-        if(!color_ || !infra_ || !depth_)
+                if(!frame)
+                {   
+                    continue;
+                }
+
+                /*
+                =================================
+                PARSE AND PUBLISH
+                =================================
+                */
+                
+                cv::Mat color_image(frame.get_height(), frame.get_width(), CV_8UC3, (void*) frame.get_data());
+
+                auto color_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "bgr8", color_image).toImageMsg();
+
+                color_msg->header.stamp = getRosTimestamp(frame);
+                color_msg->header.frame_id = "camera_color_frame";
+
+                color_img_pub_->publish(*color_msg);
+            }
+        });
+
+        infra_thread = std::thread([this]() 
+        {   
+            while(rclcpp::ok())
+            {
+                auto frame = enqueueFrameHelper.getInfraFrame();
+
+                if(!frame)
+                {   
+                    continue;
+                }
+
+                /*
+                =================================
+                PARSE AND PUBLISH
+                =================================
+                */
+
+                cv::Mat infra_image(frame.get_height(), frame.get_width(), CV_8UC1, (void*) frame.get_data());
+
+                auto infra_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "mono8", infra_image).toImageMsg();
+
+                infra_msg->header.stamp = getRosTimestamp(frame);
+                infra_msg->header.frame_id = "camera_infra_frame";
+
+                infra_img_index0_pub_->publish(*infra_msg);
+            }
+        });
+
+        depth_thread = std::thread([this]() 
+        {   
+            while(rclcpp::ok())
+            {
+                auto frame = enqueueFrameHelper.getDepthFrame();
+
+                if(!frame)
+                {   
+                    continue;
+                }
+
+                /*
+                =================================
+                PARSE AND PUBLISH
+                =================================
+                */
+
+                cv::Mat depth_image(frame.get_height(), frame.get_width(), CV_16UC1, (void*) frame.get_data());
+
+
+                auto depth_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "16UC1", depth_image).toImageMsg();
+
+                depth_msg->header.stamp = getRosTimestamp(frame);
+                depth_msg->header.frame_id = "camera_depth_frame";
+
+                depth_img_pub_->publish(*depth_msg);
+            }
+        });
+
+        motion_thread = std::thread([this]()
         {
-           return;
-        }
-        
-        cv::Mat color_image(color_.get_height(), color_.get_width(), CV_8UC3, (void*) color_.get_data());
-        cv::Mat infra_image(infra_.get_height(), infra_.get_width(), CV_8UC1, (void*) infra_.get_data());
-        cv::Mat depth_image(depth_.get_height(), depth_.get_width(), CV_16UC1, (void*) depth_.get_data());
+            struct GyroSample
+            {
+                double timestamp;
+                rs2_vector data;
+            };
+            
+            GyroSample previous_gyro;
+            bool has_previous_gyro = false;
 
-        // retrieves first matching frame, returns empty frame if none exists
-        rs2::frame gyro_ = data.first_or_default(RS2_STREAM_GYRO);
-        rs2::frame accel_ = data.first_or_default(RS2_STREAM_ACCEL);
+            std::queue<rs2::motion_frame> pending_accel;
 
-        // casts gyro and accel to into motion frame
-        rs2::motion_frame gyro_frame = gyro_.as<rs2::motion_frame>();
-        rs2::motion_frame accel_frame = accel_.as<rs2::motion_frame>();
-        
-        /*
-        =================================
-        PARSE AND PUBLISH
-        =================================
-        */
-        
-        /*======== IMU DATA ========*/
-        // checks if both frames are available/valid
-        if(gyro_frame && accel_frame)
-        {
-            // extracts gyro and accel data
-            rs2_vector gyro_data = gyro_frame.get_motion_data();
-            rs2_vector accel_data = accel_frame.get_motion_data();
+            while (rclcpp::ok())
+            {
+                auto frame = enqueueFrameHelper.getMotionFrame();
 
-            sensor_msgs::msg::Imu imu_msg;
+                if (!frame)
+                    continue;
 
-            imu_msg.header.stamp = getRosTimestamp(gyro_frame); // I'm gonna use only the gyroscope's timestamp temporarily, will extract both later on
-            imu_msg.header.frame_id = "camera_imu_frame";
+                rs2_stream stream_type = frame.get_profile().stream_type();
 
-            imu_msg.orientation_covariance[0] = -1.0;
+                double timestamp = frame.get_timestamp(); // milliseconds
+                rs2_vector motion_data = frame.get_motion_data();
 
-            imu_msg.angular_velocity.x = gyro_data.x;
-            imu_msg.angular_velocity.y = gyro_data.y;
-            imu_msg.angular_velocity.z = gyro_data.z;
+                // store accelerometer samples until we have
+                // two gyro samples surrounding their timestamps
+                if (stream_type == RS2_STREAM_ACCEL)
+                {
+                    pending_accel.push(frame);
+                    continue;
+                }
 
-            imu_msg.linear_acceleration.x = accel_data.x;
-            imu_msg.linear_acceleration.y = accel_data.y;
-            imu_msg.linear_acceleration.z = accel_data.z;
+                if (stream_type == RS2_STREAM_GYRO)
+                {
+                    GyroSample current_gyro
+                    {
+                        timestamp,
+                        motion_data
+                    };
 
-            imu_pub_->publish(imu_msg);
-        }
+                    if (has_previous_gyro)
+                    {
+                        while (!pending_accel.empty())
+                        {
+                            auto accel_frame = pending_accel.front();
+                            double accel_timestamp = accel_frame.get_timestamp();
 
-        /*======== COLOR IMAGE ========*/
-        auto color_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "bgr8", color_image).toImageMsg();
+                            // the accelerometer sample is newer than
+                            // the current gyro sample, wait for another gyro
+                            if (accel_timestamp > current_gyro.timestamp)
+                            {
+                                break;
+                            }
 
-        color_msg->header.stamp = getRosTimestamp(color_);
-        color_msg->header.frame_id = "camera_color_frame";
+                            pending_accel.pop();
 
-        color_img_pub_->publish(*color_msg);
+                            // discard samples that cannot be bracketed
+                            if (accel_timestamp < previous_gyro.timestamp)
+                            {
+                                continue;
+                            }
 
+                            double alpha = (accel_timestamp - previous_gyro.timestamp) / (current_gyro.timestamp - previous_gyro.timestamp);
 
-        /*======== INFRA IMAGE ========*/
-        auto infra_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "mono8", infra_image).toImageMsg();
+                            RCLCPP_INFO(this->get_logger(), "Accel: %.3f | Gyro previous: %.3f | Gyro current: %.3f", accel_timestamp, previous_gyro.timestamp, current_gyro.timestamp);
 
-        infra_msg->header.stamp = getRosTimestamp(infra_);
-        infra_msg->header.frame_id = "camera_infra_frame";
+                            rs2_vector interpolated_gyro;
 
-        infra_img_index0_pub_->publish(*infra_msg);
+                            interpolated_gyro.x = previous_gyro.data.x + alpha * (current_gyro.data.x - previous_gyro.data.x);
 
+                            interpolated_gyro.y = previous_gyro.data.y + alpha * (current_gyro.data.y - previous_gyro.data.y);
 
-        /*======== DEPTH IMAGE ========*/
-        auto depth_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "16UC1", depth_image).toImageMsg();
+                            interpolated_gyro.z = previous_gyro.data.z + alpha * (current_gyro.data.z - previous_gyro.data.z);
 
-        depth_msg->header.stamp = getRosTimestamp(depth_);
-        depth_msg->header.frame_id = "camera_depth_frame";
+                            // construct synchronized imu message
+                            sensor_msgs::msg::Imu imu_msg;
 
-        depth_img_pub_->publish(*depth_msg);
+                            imu_msg.header.stamp = getRosTimestamp(accel_frame);
+                            imu_msg.header.frame_id = "camera_imu_frame";
+
+                            imu_msg.orientation_covariance[0] = -1.0;
+
+                            imu_msg.angular_velocity.x = interpolated_gyro.x;
+                            imu_msg.angular_velocity.y = interpolated_gyro.y;
+                            imu_msg.angular_velocity.z = interpolated_gyro.z;
+
+                            imu_msg.linear_acceleration.x = accel_frame.get_motion_data().x;
+                            imu_msg.linear_acceleration.y = accel_frame.get_motion_data().y;
+                            imu_msg.linear_acceleration.z = accel_frame.get_motion_data().z;
+
+                            imu_pub_->publish(imu_msg);
+                        }
+                    }
+
+                    previous_gyro = current_gyro;
+                    has_previous_gyro = true;
+                }
+            }
+        });
     }
+
 
     void realsenseSub(std::optional<std_msgs::msg::Float32MultiArray::SharedPtr> infra_pwr_ext, std::optional<std_msgs::msg::Bool::SharedPtr> emitter_state_ext)
     {   
@@ -262,6 +454,11 @@ private:
 
     bool emitter_state = false;
     bool camera_init = false;
+
+    std::thread color_thread;
+    std::thread infra_thread;
+    std::thread depth_thread;
+    std::thread motion_thread;
 
     /*
     =================================
