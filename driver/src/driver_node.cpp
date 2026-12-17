@@ -15,6 +15,10 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/float32_multi_array.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+
+#include <tf2_ros/static_transform_broadcaster.hpp>
+#include <tf2/LinearMath/Quaternion.hpp>
 
 #include <cv_bridge/cv_bridge.hpp>
 #include <librealsense2/rs.hpp>
@@ -41,25 +45,6 @@ public:
                 {   
                     realsenseSub(std::nullopt, t_sahur);
                 });
-            
-            // timer_ = create_wall_timer(std::chrono::milliseconds(33), [this]()
-            // {   
-            //     realsensePub();
-                
-            //     /*
-            //     =================================
-            //     FOR TESTING ONLY!
-            //     =================================
-            //     */
-
-            //     // cv::namedWindow("COLOR", cv::WINDOW_AUTOSIZE);
-            //     // cv::namedWindow("INFRA", cv::WINDOW_AUTOSIZE);
-            //     // cv::namedWindow("DEPTH", cv::WINDOW_AUTOSIZE);
-
-            //     // cv::waitKey(1);
-
-            //     // cameraTest();
-            // });
         }
     }
 
@@ -137,91 +122,6 @@ public:
         cv::imshow("INFRA", infra_image);
         cv::imshow("DEPTH", depth_image);
     }
-
-    // void realsensePub()
-    // {   
-    //     // retrieve motion frames from rs2::frameset
-    //     rs2::frameset data = pipe_.wait_for_frames();
-        
-    //     rs2::video_frame color_ = data.get_color_frame();
-    //     rs2::video_frame infra_ = data.get_infrared_frame(1);
-    //     rs2::depth_frame depth_ = data.get_depth_frame();
-
-    //     if(!color_ || !infra_ || !depth_)
-    //     {
-    //        return;
-    //     }
-        
-    //     cv::Mat color_image(color_.get_height(), color_.get_width(), CV_8UC3, (void*) color_.get_data());
-    //     cv::Mat infra_image(infra_.get_height(), infra_.get_width(), CV_8UC1, (void*) infra_.get_data());
-    //     cv::Mat depth_image(depth_.get_height(), depth_.get_width(), CV_16UC1, (void*) depth_.get_data());
-
-    //     // retrieves first matching frame, returns empty frame if none exists
-    //     rs2::frame gyro_ = data.first_or_default(RS2_STREAM_GYRO);
-    //     rs2::frame accel_ = data.first_or_default(RS2_STREAM_ACCEL);
-
-    //     // casts gyro and accel to into motion frame
-    //     rs2::motion_frame gyro_frame = gyro_.as<rs2::motion_frame>();
-    //     rs2::motion_frame accel_frame = accel_.as<rs2::motion_frame>();
-        
-    //     /*
-    //     =================================
-    //     PARSE AND PUBLISH
-    //     =================================
-    //     */
-        
-    //     /*======== IMU DATA ========*/
-    //     // checks if both frames are available/valid
-    //     if(gyro_frame && accel_frame)
-    //     {
-    //         // extracts gyro and accel data
-    //         rs2_vector gyro_data = gyro_frame.get_motion_data();
-    //         rs2_vector accel_data = accel_frame.get_motion_data();
-
-    //         sensor_msgs::msg::Imu imu_msg;
-
-    //         imu_msg.header.stamp = getRosTimestamp(gyro_frame); // I'm gonna use only the gyroscope's timestamp temporarily, will extract both later on
-    //         imu_msg.header.frame_id = "camera_imu_frame";
-
-    //         imu_msg.orientation_covariance[0] = -1.0;
-
-    //         imu_msg.angular_velocity.x = gyro_data.x;
-    //         imu_msg.angular_velocity.y = gyro_data.y;
-    //         imu_msg.angular_velocity.z = gyro_data.z;
-
-    //         imu_msg.linear_acceleration.x = accel_data.x;
-    //         imu_msg.linear_acceleration.y = accel_data.y;
-    //         imu_msg.linear_acceleration.z = accel_data.z;
-
-    //         imu_pub_->publish(imu_msg);
-    //     }
-
-    //     /*======== COLOR IMAGE ========*/
-    //     auto color_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "bgr8", color_image).toImageMsg();
-
-    //     color_msg->header.stamp = getRosTimestamp(color_);
-    //     color_msg->header.frame_id = "camera_color_frame";
-
-    //     color_img_pub_->publish(*color_msg);
-
-
-    //     /*======== INFRA IMAGE ========*/
-    //     auto infra_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "mono8", infra_image).toImageMsg();
-
-    //     infra_msg->header.stamp = getRosTimestamp(infra_);
-    //     infra_msg->header.frame_id = "camera_infra_frame";
-
-    //     infra_img_index0_pub_->publish(*infra_msg);
-
-
-    //     /*======== DEPTH IMAGE ========*/
-    //     auto depth_msg = cv_bridge::CvImage(std_msgs::msg::Header(), "16UC1", depth_image).toImageMsg();
-
-    //     depth_msg->header.stamp = getRosTimestamp(depth_);
-    //     depth_msg->header.frame_id = "camera_depth_frame";
-
-    //     depth_img_pub_->publish(*depth_msg);
-    // }
 
     void realsensePub()
     {   
